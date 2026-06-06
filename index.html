@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>4-Player Chess</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+    background: #1a1a2e;
+    color: #eee;
+    font-family: Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 20px;
+}
+h1 { margin-bottom: 14px; font-size: 28px; letter-spacing: 2px; }
+#info {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 16px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+#timer-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+#timer {
+    font-size: 42px;
+    font-weight: bold;
+    padding: 4px 18px;
+    border-radius: 10px;
+    background: #2a2a3e;
+    min-width: 90px;
+    text-align: center;
+    border: 2px solid #444;
+    transition: background 0.3s;
+}
+#timer.urgent { background: #8b0000; border-color: #ff4444; animation: pulse 0.5s infinite alternate; }
+@keyframes pulse { from { opacity: 1; } to { opacity: 0.6; } }
+#turn-label { font-size: 13px; color: #aaa; }
+.player-panel {
+    padding: 8px 16px;
+    border-radius: 10px;
+    border: 2px solid transparent;
+    font-size: 15px;
+    min-width: 110px;
+    text-align: center;
+    transition: all 0.2s;
+}
+.player-panel.active {
+    border-color: #fff;
+    box-shadow: 0 0 14px rgba(255,255,255,0.35);
+    transform: scale(1.05);
+}
+.player-panel.eliminated { opacity: 0.35; text-decoration: line-through; }
+.p0 { background: rgba(255,255,255,0.08); color: #f0f0f0; }
+.p1 { background: rgba(255,60,60,0.15);   color: #ff7777; }
+.p2 { background: rgba(60,120,255,0.15);  color: #7799ff; }
+.p3 { background: rgba(50,200,80,0.15);   color: #66dd66; }
+#board {
+    display: grid;
+    grid-template-columns: repeat(14, 1fr);
+    grid-template-rows: repeat(14, 1fr);
+    gap: 1px;
+    background: #222;
+    border: 3px solid #444;
+    width: min(88vw, 616px);
+    height: min(88vw, 616px);
+}
+.cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: calc(min(88vw, 616px) / 14 * 0.68);
+    position: relative;
+    user-select: none;
+}
+.cell.light  { background: #f0d9b5; }
+.cell.dark   { background: #b58863; }
+.cell.void   { background: #111827; cursor: default; pointer-events: none; }
+.cell.sel    { background: #5fa85f !important; }
+.cell.mvdot  { background: rgba(80,180,80,0.45) !important; }
+.cell.mvdot::after {
+    content: '';
+    position: absolute;
+    width: 34%;
+    height: 34%;
+    border-radius: 50%;
+    background: rgba(0,0,0,0.28);
+}
+.cell.mvcap  { background: rgba(210,60,60,0.55) !important; }
+.piece { line-height: 1; }
+.c0 { color: #fff;    filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000); }
+.c1 { color: #ff5555; filter: drop-shadow(0 0 2px #000); }
+.c2 { color: #5588ff; filter: drop-shadow(0 0 2px #000); }
+.c3 { color: #44cc55; filter: drop-shadow(0 0 2px #000); }
+#message {
+    margin-top: 12px;
+    font-size: 17px;
+    min-height: 26px;
+    color: #ffd700;
+    font-weight: bold;
+    text-align: center;
+}
+#restart-btn {
+    margin-top: 14px;
+    padding: 10px 32px;
+    font-size: 16px;
+    background: #3a6fbf;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    letter-spacing: 1px;
+}
+#restart-btn:hover { background: #2a5fa0; }
+#rules {
+    margin-top: 18px;
+    font-size: 12px;
+    color: #777;
+    text-align: center;
+    max-width: 620px;
+    line-height: 1.6;
+}
+</style>
+</head>
+<body>
+<h1>4-Player Chess</h1>
+<div id="info">
+    <div class="player-panel p0" id="pan0">&#9813; White<br><small>South</small></div>
+    <div class="player-panel p1" id="pan1">&#9813; Red<br><small>East</small></div>
+    <div id="timer-wrap">
+        <div id="timer">15</div>
+        <div id="turn-label">seconds</div>
+    </div>
+    <div class="player-panel p2" id="pan2">&#9813; Blue<br><small>North</small></div>
+    <div class="player-panel p3" id="pan3">&#9813; Green<br><small>West</small></div>
+</div>
+<div id="board"></div>
+<div id="message">Click a piece to select, then click a highlighted square to move.</div>
+<button id="restart-btn" onclick="initGame()">New Game</button>
+<div id="rules">
+    Turn order: White → Red → Blue → Green. 15 seconds per turn or it is skipped.<br>
+    Capture a king to eliminate that player. Last player standing wins!<br>
+    Pawns promote to Queens upon reaching the far edge.
+</div>
+
+<script>
+const BS = 14;
+const CS = 3;
+
+const KING = 'K', QUEEN = 'Q', ROOK = 'R', BISHOP = 'B', KNIGHT = 'N', PAWN = 'P';
+
+const SYM = { K:'♚', Q:'♛', R:'♜', B:'♝', N:'♞', P:'♟' };
+
+// dir = [dRow, dCol] for pawn forward movement
+const PDATA = [
+    { name:'White', cls:'c0', dir:[-1, 0] },
+    { name:'Red',   cls:'c1', dir:[ 0,-1] },
+    { name:'Blue',  cls:'c2', dir:[ 1, 0] },
+    { name:'Green', cls:'c3', dir:[ 0, 1] },
+];
+
+let board, selected, moves, curP, elim, timerId, tLeft, over;
+
+function isValid(r, c) {
+    if (r < 0 || r >= BS || c < 0 || c >= BS) return false;
+    if (r < CS  && c < CS)          return false;
+    if (r < CS  && c >= BS - CS)    return false;
+    if (r >= BS-CS && c < CS)       return false;
+    if (r >= BS-CS && c >= BS - CS) return false;
+    return true;
+}
+
+function initBoard() {
+    board = Array.from({length:BS}, () => Array(BS).fill(null));
+    const mk = (type, player) => ({ type, player, moved: false });
+
+    // White (player 0) — south, row 13, cols 3-10
+    const wBack = [ROOK,KNIGHT,BISHOP,QUEEN,KING,BISHOP,KNIGHT,ROOK];
+    for (let i = 0; i < 8; i++) {
+        board[13][3+i] = mk(wBack[i], 0);
+        board[12][3+i] = mk(PAWN, 0);
+    }
+
+    // Red (player 1) — east, col 13, rows 3-10
+    const rBack = [ROOK,KNIGHT,BISHOP,KING,QUEEN,BISHOP,KNIGHT,ROOK];
+    for (let i = 0; i < 8; i++) {
+        board[3+i][13] = mk(rBack[i], 1);
+        board[3+i][12] = mk(PAWN, 1);
+    }
+
+    // Blue (player 2) — north, row 0, cols 3-10 (mirrored)
+    const bBack = [ROOK,KNIGHT,BISHOP,KING,QUEEN,BISHOP,KNIGHT,ROOK];
+    for (let i = 0; i < 8; i++) {
+        board[0][3+i] = mk(bBack[i], 2);
+        board[1][3+i] = mk(PAWN, 2);
+    }
+
+    // Green (player 3) — west, col 0, rows 3-10
+    const gBack = [ROOK,KNIGHT,BISHOP,QUEEN,KING,BISHOP,KNIGHT,ROOK];
+    for (let i = 0; i < 8; i++) {
+        board[3+i][0] = mk(gBack[i], 3);
+        board[3+i][1] = mk(PAWN, 3);
+    }
+}
+
+function pawnMoves(r, c, piece) {
+    const res = [];
+    const [dr, dc] = PDATA[piece.player].dir;
+    const nr = r+dr, nc = c+dc;
+
+    if (isValid(nr, nc) && !board[nr][nc]) {
+        res.push([nr, nc, false]);
+        if (!piece.moved) {
+            const nr2 = r+2*dr, nc2 = c+2*dc;
+            if (isValid(nr2, nc2) && !board[nr2][nc2]) res.push([nr2, nc2, false]);
+        }
+    }
+
+    // Capture diagonals (perpendicular to movement)
+    const caps = (dc === 0) ? [[dr,-1],[dr,1]] : [[-1,dc],[1,dc]];
+    for (const [cr, cc2] of caps) {
+        const tr = r+cr, tc = c+cc2;
+        if (isValid(tr, tc) && board[tr][tc] && board[tr][tc].player !== piece.player) {
+            res.push([tr, tc, true]);
+        }
+    }
+    return res;
+}
+
+function slideMoves(r, c, piece, dirs) {
+    const res = [];
+    for (const [dr, dc] of dirs) {
+        let nr = r+dr, nc = c+dc;
+        while (isValid(nr, nc)) {
+            if (board[nr][nc]) {
+                if (board[nr][nc].player !== piece.player) res.push([nr, nc, true]);
+                break;
+            }
+            res.push([nr, nc, false]);
+            nr += dr; nc += dc;
+        }
+    }
+    return res;
+}
+
+function knightMoves(r, c, piece) {
+    const res = [];
+    for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+        const nr = r+dr, nc = c+dc;
+        if (isValid(nr, nc) && (!board[nr][nc] || board[nr][nc].player !== piece.player)) {
+            res.push([nr, nc, !!board[nr][nc]]);
+        }
+    }
+    return res;
+}
+
+function kingMoves(r, c, piece) {
+    const res = [];
+    for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+            if (!dr && !dc) continue;
+            const nr = r+dr, nc = c+dc;
+            if (isValid(nr, nc) && (!board[nr][nc] || board[nr][nc].player !== piece.player)) {
+                res.push([nr, nc, !!board[nr][nc]]);
+            }
+        }
+    }
+    return res;
+}
+
+function getMoves(r, c) {
+    const p = board[r][c];
+    if (!p) return [];
+    switch (p.type) {
+        case PAWN:   return pawnMoves(r, c, p);
+        case ROOK:   return slideMoves(r, c, p, [[0,1],[0,-1],[1,0],[-1,0]]);
+        case BISHOP: return slideMoves(r, c, p, [[1,1],[1,-1],[-1,1],[-1,-1]]);
+        case QUEEN:  return slideMoves(r, c, p, [[0,1],[0,-1],[1,0],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]]);
+        case KNIGHT: return knightMoves(r, c, p);
+        case KING:   return kingMoves(r, c, p);
+    }
+    return [];
+}
+
+function applyMove(fr, fc, tr, tc) {
+    const piece = board[fr][fc];
+    const captured = board[tr][tc];
+    board[tr][tc] = piece;
+    board[fr][fc] = null;
+    piece.moved = true;
+
+    if (captured && captured.type === KING) {
+        elim[captured.player] = true;
+        showMsg(`${PDATA[captured.player].name}'s king captured — eliminated!`);
+    }
+
+    // Pawn promotion
+    if (piece.type === PAWN) {
+        const pp = piece.player;
+        if ((pp === 0 && tr === 0) ||
+            (pp === 1 && tc === 0) ||
+            (pp === 2 && tr === 13) ||
+            (pp === 3 && tc === 13)) {
+            piece.type = QUEEN;
+        }
+    }
+}
+
+function winner() {
+    const alive = [0,1,2,3].filter(i => !elim[i]);
+    return alive.length === 1 ? alive[0] : -1;
+}
+
+function nextAlive(from) {
+    for (let i = 1; i <= 4; i++) {
+        const n = (from + i) % 4;
+        if (!elim[n]) return n;
+    }
+    return from;
+}
+
+function startTimer() {
+    clearInterval(timerId);
+    tLeft = 15;
+    renderTimer();
+    timerId = setInterval(() => {
+        tLeft--;
+        renderTimer();
+        if (tLeft <= 0) {
+            clearInterval(timerId);
+            showMsg(`${PDATA[curP].name}'s turn timed out — skipped!`);
+            selected = null; moves = [];
+            advanceTurn();
+        }
+    }, 1000);
+}
+
+function renderTimer() {
+    const el = document.getElementById('timer');
+    el.textContent = tLeft;
+    el.className = tLeft <= 5 ? 'urgent' : '';
+}
+
+function advanceTurn() {
+    const w = winner();
+    if (w !== -1) {
+        over = true;
+        clearInterval(timerId);
+        showMsg(`🏆 ${PDATA[w].name} wins!`);
+        render();
+        updatePanels();
+        return;
+    }
+    curP = nextAlive(curP);
+    render();
+    updatePanels();
+    startTimer();
+}
+
+function showMsg(msg) {
+    document.getElementById('message').textContent = msg;
+}
+
+function updatePanels() {
+    for (let i = 0; i < 4; i++) {
+        const el = document.getElementById('pan'+i);
+        el.classList.toggle('active', i === curP && !over);
+        el.classList.toggle('eliminated', elim[i]);
+    }
+}
+
+function onCell(r, c) {
+    if (over) return;
+    const piece = board[r][c];
+
+    if (selected) {
+        const mv = moves.find(([mr,mc]) => mr === r && mc === c);
+        if (mv) {
+            clearInterval(timerId);
+            applyMove(selected[0], selected[1], r, c);
+            selected = null; moves = [];
+            const w = winner();
+            if (w !== -1) {
+                over = true;
+                showMsg(`🏆 ${PDATA[w].name} wins!`);
+                render(); updatePanels();
+                return;
+            }
+            curP = nextAlive(curP);
+            render(); updatePanels(); startTimer();
+            return;
+        }
+        selected = null; moves = [];
+    }
+
+    if (piece && piece.player === curP) {
+        selected = [r, c];
+        moves = getMoves(r, c);
+    }
+
+    render();
+}
+
+function render() {
+    const boardEl = document.getElementById('board');
+    boardEl.innerHTML = '';
+
+    for (let r = 0; r < BS; r++) {
+        for (let c = 0; c < BS; c++) {
+            const cell = document.createElement('div');
+
+            if (!isValid(r, c)) {
+                cell.className = 'cell void';
+            } else {
+                const light = (r + c) % 2 === 0;
+                let cls = `cell ${light ? 'light' : 'dark'}`;
+
+                if (selected && selected[0] === r && selected[1] === c) cls += ' sel';
+
+                const mv = moves.find(([mr,mc]) => mr === r && mc === c);
+                if (mv) cls += mv[2] ? ' mvcap' : ' mvdot';
+
+                cell.className = cls;
+
+                const piece = board[r][c];
+                if (piece) {
+                    const span = document.createElement('span');
+                    span.className = `piece ${PDATA[piece.player].cls}`;
+                    span.textContent = SYM[piece.type];
+                    cell.appendChild(span);
+                }
+
+                cell.addEventListener('click', () => onCell(r, c));
+            }
+
+            boardEl.appendChild(cell);
+        }
+    }
+}
+
+function initGame() {
+    over = false;
+    elim = [false, false, false, false];
+    curP = 0;
+    selected = null;
+    moves = [];
+    clearInterval(timerId);
+    initBoard();
+    render();
+    updatePanels();
+    showMsg('White goes first. 15 seconds per turn!');
+    startTimer();
+}
+
+initGame();
+</script>
+</body>
+</html>
